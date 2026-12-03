@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "gopass passkeys",
+  "version": "0.1.0",
+  "description": "Use passkeys stored in gopass. Forwards WebAuthn requests to gopass-jsonapi.",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*",
+        "http://localhost/*",
+        "http://*.localhost/*"
+      ],
+      "js": [
+        "inject.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://*/*",
+        "http://localhost/*",
+        "http://*.localhost/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "passkeys@gopass-spectre",
+      "strict_min_version": "128.0"
+    }
+  }
+}

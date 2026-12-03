@@ -4,28 +4,35 @@
   "version": "0.1.0",
   "description": "Use passkeys stored in gopass. Forwards WebAuthn requests to gopass-jsonapi.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsm2tety4wczs9padWAAjmoMUggl4nBS8jib7aDM8IeGnAszUnSzNOgb0ZDzYm7mHXw0O5+9ULgb2CBYdffNK6nc7DuksReRYQ0f43PnTtrO9k573Stln58V78Y51uW6dSJCDesHAC3St16VOTw3HkdCCmXXcABwcyHcCZVsLSndXnayxf21jphjMBEEAWfs1vqbKUSM7K1ZlyfukmvESln/8RMLZ6dbPERSQalSdy34bXmL7kt9TAeDmqXOvadzEutkBmGbQnjytUreXdGiAby1EwH0IFX+oHyY0HKH4bnXroMEpcW8d3xKirz5sxHO5vJlm12YxUCqp/bllvJ2uxQIDAQAB",
-  "permissions": ["nativeMessaging"],
+  "permissions": [
+    "nativeMessaging"
+  ],
   "background": {
-    "service_worker": "background.js",
-    "scripts": ["background.js"]
+    "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["https://*/*", "http://localhost/*", "http://*.localhost/*"],
-      "js": ["inject.js"],
+      "matches": [
+        "https://*/*",
+        "http://localhost/*",
+        "http://*.localhost/*"
+      ],
+      "js": [
+        "inject.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
-      "matches": ["https://*/*", "http://localhost/*", "http://*.localhost/*"],
-      "js": ["bridge.js"],
+      "matches": [
+        "https://*/*",
+        "http://localhost/*",
+        "http://*.localhost/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
       "run_at": "document_start"
     }
-  ],
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "passkeys@gopass-spectre",
-      "strict_min_version": "128.0"
-    }
-  }
+  ]
 }
