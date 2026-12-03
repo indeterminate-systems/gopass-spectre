@@ -86,5 +86,5 @@ A non-ASCII master secret, a 200-character site name and every counter, includin
 ## 7. Open items for Ash
 
 1. ~~GitHub repo~~ Resolved: use the private `indeterminate-systems/gopass-spectre` repo.
-2. **Names with accents (e.g. `José`, `bücher.example`):** should we match Spectre (recommended: sites are converted to ASCII punycode, so they match Kaster too; only accented user names differ) or match Kaster exactly? See §5. This doesn't matter if your names are plain ASCII.
+2. ~~Names with accents~~ Resolved: match Spectre v3 (UTF-8 byte lengths), and convert IDN sites to punycode. Ash decided this on 2026-12-03.
 3. The links for vic/dungeon and Yen.
