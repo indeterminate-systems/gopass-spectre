@@ -26,8 +26,8 @@ type vector struct {
 // implementation. The IDN value is Kaster's own output for the punycode form.
 var knownKasterDifferences = map[string]string{
 	"non-ascii username: char length != byte length": "CofaWevo9-Guqx",
-	"IDN site: char length != byte length":            "", // filled from the punycode vector
-	"long username: length byte >= 0x80":              "RiyaGodo8^Daco",
+	"IDN site: char length != byte length":           "", // filled from the punycode vector
+	"long username: length byte >= 0x80":             "RiyaGodo8^Daco",
 }
 
 func loadVectors(t *testing.T) []vector {

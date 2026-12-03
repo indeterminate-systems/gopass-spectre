@@ -1,0 +1,250 @@
+// Package meta reads and writes gopass-spectre's metadata entries in a gopass
+// store. Entries hold settings only. Derived passwords are never stored.
+package meta
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/gopasspw/gopass/pkg/gopass"
+	"github.com/gopasspw/gopass/pkg/gopass/secrets"
+	"github.com/indeterminate-systems/gopass-spectre/spectre"
+)
+
+// Store is the part of the gopass API this package needs.
+type Store interface {
+	List(ctx context.Context) ([]string, error)
+	Get(ctx context.Context, name, revision string) (gopass.Secret, error)
+	Set(ctx context.Context, name string, sec gopass.Byter) error
+}
+
+// ErrBadSite is returned for site names that can't be used as an entry name.
+var ErrBadSite = errors.New("bad site name")
+
+// Keys used in the entries.
+const (
+	keyAlgorithm   = "algorithm"
+	keyCounter     = "counter"
+	keyType        = "type"
+	keyLoginType   = "login-type"
+	keyUser        = "user"
+	keySecretEntry = "secret-entry"
+	keyKeyID       = "key-id"
+)
+
+// Site is the per-site metadata.
+type Site struct {
+	Algorithm string
+	Counter   uint32
+	Type      spectre.Type
+	LoginType spectre.Type
+	// User overrides the configured user name for this site. Usually empty.
+	User string
+}
+
+// DefaultSite returns the defaults Kaster uses: counter 1, type maximum.
+func DefaultSite() Site {
+	return Site{Algorithm: spectre.Algorithm, Counter: 1, Type: spectre.Maximum, LoginType: spectre.Name}
+}
+
+// Config is the global configuration entry.
+type Config struct {
+	User string
+	// SecretEntry is an opt-in gopass entry holding the master secret.
+	SecretEntry string
+	// KeyID is the fingerprint of the user key, to catch typos.
+	KeyID string
+}
+
+// Meta reads and writes entries below a prefix.
+type Meta struct {
+	store  Store
+	prefix string
+}
+
+// New returns a Meta for entries below prefix (e.g. "spectre").
+func New(store Store, prefix string) *Meta {
+	return &Meta{store: store, prefix: strings.Trim(prefix, "/")}
+}
+
+func (m *Meta) configName() string { return m.prefix + "/config" }
+
+func (m *Meta) siteName(site string) (string, error) {
+	if strings.TrimSpace(site) == "" || strings.Contains(site, "/") || site == "." || site == ".." ||
+		strings.ContainsAny(site, "\x00\n\r") {
+		return "", fmt.Errorf("%w: %q", ErrBadSite, site)
+	}
+
+	return m.prefix + "/sites/" + site, nil
+}
+
+func (m *Meta) get(ctx context.Context, name string) (gopass.Secret, bool, error) {
+	entries, err := m.store.List(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("listing store: %w", err)
+	}
+
+	if !slices.Contains(entries, name) {
+		return nil, false, nil
+	}
+
+	sec, err := m.store.Get(ctx, name, "latest")
+	if err != nil {
+		return nil, false, fmt.Errorf("reading %s: %w", name, err)
+	}
+
+	return sec, true, nil
+}
+
+// Site reads the metadata for site. found is false if there is no entry.
+func (m *Meta) Site(ctx context.Context, site string) (Site, bool, error) {
+	name, err := m.siteName(site)
+	if err != nil {
+		return Site{}, false, err
+	}
+
+	sec, found, err := m.get(ctx, name)
+	if err != nil || !found {
+		return DefaultSite(), false, err
+	}
+
+	s := DefaultSite()
+
+	if v, ok := sec.Get(keyAlgorithm); ok && v != spectre.Algorithm {
+		return Site{}, true, fmt.Errorf("%s: algorithm %q is not supported by this version (want %q)", name, v, spectre.Algorithm)
+	}
+
+	if v, ok := sec.Get(keyCounter); ok {
+		c, err := strconv.ParseUint(strings.TrimSpace(v), 10, 32)
+		if err != nil {
+			return Site{}, true, fmt.Errorf("%s: bad counter %q: %w", name, v, err)
+		}
+
+		s.Counter = uint32(c)
+	}
+
+	if v, ok := sec.Get(keyType); ok {
+		if s.Type, err = spectre.ParseType(v); err != nil {
+			return Site{}, true, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+
+	if v, ok := sec.Get(keyLoginType); ok {
+		if s.LoginType, err = spectre.ParseType(v); err != nil {
+			return Site{}, true, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+
+	if v, ok := sec.Get(keyUser); ok {
+		s.User = v
+	}
+
+	return s, true, nil
+}
+
+// SaveSite writes the metadata for site.
+func (m *Meta) SaveSite(ctx context.Context, site string, s Site) error {
+	name, err := m.siteName(site)
+	if err != nil {
+		return err
+	}
+
+	sec := secrets.NewAKV()
+	_ = sec.Set(keyAlgorithm, spectre.Algorithm)
+	_ = sec.Set(keyCounter, strconv.FormatUint(uint64(s.Counter), 10))
+	_ = sec.Set(keyType, s.Type.String())
+	_ = sec.Set(keyLoginType, s.LoginType.String())
+
+	if s.User != "" {
+		_ = sec.Set(keyUser, s.User)
+	}
+
+	if err := m.store.Set(ctx, name, sec); err != nil {
+		return fmt.Errorf("writing %s: %w", name, err)
+	}
+
+	return nil
+}
+
+// SetRaw sets one key of a site entry as given. It is meant for tests and
+// repairs.
+func (m *Meta) SetRaw(ctx context.Context, site, key, value string) error {
+	name, err := m.siteName(site)
+	if err != nil {
+		return err
+	}
+
+	sec, found, err := m.get(ctx, name)
+	if err != nil {
+		return err
+	}
+
+	if !found {
+		sec = secrets.NewAKV()
+	}
+
+	if err := sec.Set(key, value); err != nil {
+		return fmt.Errorf("setting %s: %w", key, err)
+	}
+
+	return m.store.Set(ctx, name, sec) //nolint:wrapcheck
+}
+
+// Sites lists the sites that have metadata, sorted.
+func (m *Meta) Sites(ctx context.Context) ([]string, error) {
+	entries, err := m.store.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing store: %w", err)
+	}
+
+	pfx := m.prefix + "/sites/"
+
+	var out []string
+
+	for _, e := range entries {
+		if s, ok := strings.CutPrefix(e, pfx); ok && !strings.Contains(s, "/") {
+			out = append(out, s)
+		}
+	}
+
+	slices.Sort(out)
+
+	return out, nil
+}
+
+// Config reads the configuration entry. A missing entry is an empty config.
+func (m *Meta) Config(ctx context.Context) (Config, error) {
+	sec, found, err := m.get(ctx, m.configName())
+	if err != nil || !found {
+		return Config{}, err
+	}
+
+	var c Config
+
+	c.User, _ = sec.Get(keyUser)
+	c.SecretEntry, _ = sec.Get(keySecretEntry)
+	c.KeyID, _ = sec.Get(keyKeyID)
+
+	return c, nil
+}
+
+// SaveConfig writes the configuration entry.
+func (m *Meta) SaveConfig(ctx context.Context, c Config) error {
+	sec := secrets.NewAKV()
+
+	for k, v := range map[string]string{keyUser: c.User, keySecretEntry: c.SecretEntry, keyKeyID: c.KeyID} {
+		if v != "" {
+			_ = sec.Set(k, v)
+		}
+	}
+
+	if err := m.store.Set(ctx, m.configName(), sec); err != nil {
+		return fmt.Errorf("writing %s: %w", m.configName(), err)
+	}
+
+	return nil
+}
