@@ -78,13 +78,19 @@ A non-ASCII master secret, a 200-character site name and every counter, includin
 
 ## 6. Nix packaging
 
-- `nix/package.nix`: a `buildGoModule` with a pinned `vendorHash`, Go 1.26, and `wl-clipboard` on the runtime PATH.
-- `flake.nix`: outputs `packages.default`, `devShells.default` and an `overlays.default`, for today's flake setup.
-- `default.nix`: a plain `callPackage` entry with pinned nixpkgs (npins), for the move to Yen without flakes. This mirrors vic's [dendritic-unflake](https://tangled.org/oeiuwq.com/dendritic-unflake), which keeps the same layout with and without flakes.
-- I could not find public repos called **vic/dungeon** or **Yen**. Ash: send the links and I'll check how they consume packages.
+I checked both repos.
+- **[vic/dungeon](https://github.com/vic/dungeon)** is a drop-in replacement for Den (`github:denful/den`), built on Gen. It works with flakes, and you swap it in with `--override-input den github:vic/dungeon`. Den also ships a `noflake` template.
+- **[vic/yen](https://github.com/vic/yen)** is pure Nix and has zero dependencies. Its `noflake` template is a plain `default.nix` that pulls sources with `builtins.fetchTarball`, or pins them through `npins` and `--arg`.
+
+So we ship three things:
+- `nix/package.nix`: a `buildGoModule` (Go 1.26), with `wl-clipboard` on the runtime PATH and a pinned `vendorHash`.
+- `default.nix`: `{ pkgs ? import <nixpkgs> {} }: pkgs.callPackage ./nix/package.nix {}`. Yen, or any setup without flakes, uses it with `import (fetchTarball ".../gopass-spectre/archive/<rev>.tar.gz") { inherit pkgs; }`.
+- `flake.nix`: `packages`, `overlays.default` and `devShells`. Your current Den/dungeon config adds it as an input and puts it in an aspect's `home.packages`.
+
+Later we could also ship ready-made Den and Yen aspects (for example a `gopass-spectre` aspect that installs the binary and sets up gopass). That would be optional, because the package works on its own.
 
 ## 7. Open items for Ash
 
 1. ~~GitHub repo~~ Resolved: use the private `indeterminate-systems/gopass-spectre` repo.
 2. ~~Names with accents~~ Resolved: match Spectre v3 (UTF-8 byte lengths), and convert IDN sites to punycode. Ash decided this on 2026-12-03.
-3. The links for vic/dungeon and Yen.
+3. ~~Links for vic/dungeon and Yen~~ Resolved (see §6).
