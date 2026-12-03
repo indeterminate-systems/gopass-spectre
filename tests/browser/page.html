@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>passkey test</title>
+<button id="create">create</button>
+<button id="get">get</button>
+<pre id="out"></pre>
+<script>
+const out = (s) => (document.getElementById("out").textContent += s + "\n");
+const rnd = (n) => crypto.getRandomValues(new Uint8Array(n));
+window.results = {};
+document.getElementById("create").onclick = async () => {
+  try {
+    const c = await navigator.credentials.create({ publicKey: {
+      rp: { id: "localhost", name: "Test" },
+      user: { id: new TextEncoder().encode("dummy-handle"), name: "dummy", displayName: "Dummy" },
+      challenge: rnd(32),
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      authenticatorSelection: { residentKey: "required", userVerification: "discouraged" },
+      timeout: 60000,
+    }});
+    window.results.create = { ok: true, id: c.id, isPKC: c instanceof PublicKeyCredential,
+      alg: c.response.getPublicKeyAlgorithm(), clientData: JSON.parse(new TextDecoder().decode(c.response.clientDataJSON)),
+      json: c.toJSON() };
+    out("created " + c.id);
+  } catch (e) { window.results.create = { ok: false, name: e.name, msg: e.message }; out("create failed " + e.name); }
+};
+document.getElementById("get").onclick = async () => {
+  try {
+    const challenge = rnd(32);
+    const c = await navigator.credentials.get({ publicKey: { rpId: "localhost", challenge, userVerification: "discouraged", timeout: 60000 } });
+    const cd = JSON.parse(new TextDecoder().decode(c.response.clientDataJSON));
+    window.results.get = { ok: true, id: c.id, type: cd.type, origin: cd.origin,
+      userHandle: new TextDecoder().decode(c.response.userHandle), sigLen: c.response.signature.byteLength,
+      authData: [...new Uint8Array(c.response.authenticatorData)], clientDataJSON: [...new Uint8Array(c.response.clientDataJSON)],
+      signature: [...new Uint8Array(c.response.signature)] };
+    out("got " + c.id);
+  } catch (e) { window.results.get = { ok: false, name: e.name, msg: e.message }; out("get failed " + e.name); }
+};
+</script>

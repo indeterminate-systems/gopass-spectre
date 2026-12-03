@@ -1,0 +1,12 @@
+#!/bin/sh
+# A stand-in for pinentry that answers yes to every question (Assuan protocol).
+# FAKE_PINENTRY_LOG, if set, records each request.
+echo "OK Pleased to meet you"
+while IFS= read -r line; do
+	[ -n "$FAKE_PINENTRY_LOG" ] && printf '%s\n' "$line" >> "$FAKE_PINENTRY_LOG"
+	case $line in
+	GETPIN*) printf 'D %s\nOK\n' "${FAKE_PINENTRY_PIN:-}" ;;
+	BYE*) echo OK; exit 0 ;;
+	*) echo OK ;;
+	esac
+done
