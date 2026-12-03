@@ -3,6 +3,8 @@
 <title>passkey test</title>
 <button id="create">create</button>
 <button id="get">get</button>
+<button id="create-derived">create derived</button>
+<button id="get-allow">get with allowCredentials</button>
 <pre id="out"></pre>
 <script>
 const out = (s) => (document.getElementById("out").textContent += s + "\n");
@@ -35,5 +37,36 @@ document.getElementById("get").onclick = async () => {
       signature: [...new Uint8Array(c.response.signature)] };
     out("got " + c.id);
   } catch (e) { window.results.get = { ok: false, name: e.name, msg: e.message }; out("get failed " + e.name); }
+};
+const b64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const assertion = (c) => {
+  const cd = JSON.parse(new TextDecoder().decode(c.response.clientDataJSON));
+  return { ok: true, id: c.id, type: cd.type, origin: cd.origin,
+    userHandle: c.response.userHandle ? new TextDecoder().decode(c.response.userHandle) : null,
+    authData: [...new Uint8Array(c.response.authenticatorData)], clientDataJSON: [...new Uint8Array(c.response.clientDataJSON)],
+    signature: [...new Uint8Array(c.response.signature)] };
+};
+document.getElementById("create-derived").onclick = async () => {
+  try {
+    const c = await navigator.credentials.create({ publicKey: {
+      rp: { id: "localhost", name: "Test" },
+      user: { id: new TextEncoder().encode("derived-handle"), name: "derived", displayName: "Derived" },
+      challenge: rnd(32),
+      pubKeyCredParams: [{ type: "public-key", alg: window.alg || -7 }],
+      authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
+      timeout: 60000,
+    }});
+    const ad = new Uint8Array(c.response.getAuthenticatorData());
+    window.results.createDerived = { ok: true, id: c.id, rawLen: c.rawId.byteLength, flags: ad[32],
+      alg: c.response.getPublicKeyAlgorithm(), json: c.toJSON() };
+  } catch (e) { window.results.createDerived = { ok: false, name: e.name, msg: e.message }; }
+};
+document.getElementById("get-allow").onclick = async () => {
+  window.results.getAllow = undefined;
+  try {
+    const c = await navigator.credentials.get({ publicKey: { rpId: "localhost", challenge: rnd(32),
+      allowCredentials: [{ type: "public-key", id: b64u(window.allowId) }], userVerification: "preferred", timeout: 60000 } });
+    window.results.getAllow = assertion(c);
+  } catch (e) { window.results.getAllow = { ok: false, name: e.name, msg: e.message }; }
 };
 </script>

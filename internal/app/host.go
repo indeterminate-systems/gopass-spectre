@@ -41,8 +41,9 @@ type errorResponse struct {
 
 // listen serves one native message, as gopass-jsonapi does. Requests for
 // spectre site entries that need the password are answered here, with a
-// derived password. Everything else, passkeys included, goes to
-// gopass-jsonapi unchanged.
+// derived password. Passkey requests are answered here when they concern a
+// derived passkey (see passkey.go). Everything else goes to gopass-jsonapi
+// unchanged.
 func (a *App) listen(ctx context.Context, cmd *cli.Command) error {
 	body, frame, err := nativemsg.Read(a.Stdin)
 	if errors.Is(err, io.EOF) {
@@ -79,6 +80,8 @@ func (a *App) listen(ctx context.Context, cmd *cli.Command) error {
 		}
 
 		return nativemsg.Write(a.Stdout, statusResponse{Status: "ok"})
+	case req.Type == "passkeyCreate" || req.Type == "passkeyQuery" || req.Type == "passkeyGet":
+		return a.hostPasskey(ctx, cmd, req.Type, body, frame)
 	case ours && req.Type == "getData":
 		// Answered here: gopass-jsonapi would compute a bogus "current_totp"
 		// from the empty password line of a site entry.
@@ -138,14 +141,20 @@ func (a *App) hostLogin(ctx context.Context, cmd *cli.Command, site string) (log
 		return loginResponse{}, ErrKeyMismatch
 	}
 
-	pw, err := spectre.Password(userKey, site, st.Counter, spectre.Authentication, "", st.Type)
+	siteKey, err := siteUserKey(ctx, store, cfg, st, userKey)
+	if err != nil {
+		return loginResponse{}, err
+	}
+	defer clear(siteKey)
+
+	pw, err := spectre.Password(siteKey, site, st.Counter, spectre.Authentication, "", st.Type)
 	if err != nil {
 		return loginResponse{}, err
 	}
 
 	login := st.Login
 	if login == meta.LoginDerived {
-		if login, err = spectre.Password(userKey, site, st.Counter, spectre.Identification, "", st.LoginType); err != nil {
+		if login, err = spectre.Password(siteKey, site, st.Counter, spectre.Identification, "", st.LoginType); err != nil {
 			return loginResponse{}, err
 		}
 	}

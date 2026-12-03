@@ -15,6 +15,7 @@ import (
 	"github.com/indeterminate-systems/gopass-spectre/internal/meta"
 	"github.com/indeterminate-systems/gopass-spectre/internal/rules"
 	"github.com/indeterminate-systems/gopass-spectre/spectre"
+	"github.com/indeterminate-systems/gopass-spectre/spk1"
 	"github.com/urfave/cli/v3"
 )
 
@@ -37,6 +38,10 @@ type App struct {
 	// AskSecret asks for the master secret in a dialog (pinentry). It is used
 	// by the browser host, which has no terminal.
 	AskSecret func(ctx context.Context, desc string) (string, error)
+	// Confirm asks a yes/no question in a dialog (pinentry). It is used by
+	// the browser host to confirm a passkey ceremony when the master secret
+	// comes from a secret entry.
+	Confirm func(ctx context.Context, desc string) (bool, error)
 	// Forward hands a native message to gopass-jsonapi. frame is the message
 	// already read; rest is the remaining input; out is the browser.
 	Forward func(ctx context.Context, frame []byte, rest io.Reader, out io.Writer) error
@@ -93,6 +98,7 @@ func (a *App) Command() *cli.Command {
 					&cli.BoolFlag{Name: "bump", Usage: "increment the counter (rotates the password)"},
 					&cli.StringFlag{Name: "login-type", Usage: "result type for --login"},
 					&cli.StringFlag{Name: "username", Usage: "login name the browser fills in (\"derived\" to use the derived login, \"-\" to unset)"},
+					&cli.StringFlag{Name: "algorithm", Usage: "spectre-v3 (default) or spectre-v3-s2, which also needs S2 (changes every result of the site)"},
 				},
 				Action: a.set,
 			},
@@ -113,9 +119,12 @@ func (a *App) Command() *cli.Command {
 				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "secret-entry", Usage: "opt in: gopass entry whose password is the master secret (\"-\" to unset)"},
 					&cli.BoolFlag{Name: "reset-key-id", Usage: "forget the stored master key fingerprint"},
+					&cli.StringFlag{Name: "passkeys", Usage: "how the browser creates new passkeys once S2 is set up: derived or stored"},
 				},
 				Action: a.config,
 			},
+			a.s2Commands(),
+			a.passkeyCommands(),
 			{
 				Name: "unclip", Hidden: true,
 				Flags:  []cli.Flag{&cli.IntFlag{Name: "timeout"}, &cli.BoolFlag{Name: "force"}},
@@ -210,13 +219,19 @@ func (a *App) derive(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	result, err := spectre.Password(userKey, req.site, req.counter, req.purpose, req.context, req.typ)
+	siteKey, err := siteUserKey(ctx, store, cfg, st, userKey)
+	if err != nil {
+		return err
+	}
+	defer clear(siteKey)
+
+	result, err := spectre.Password(siteKey, req.site, req.counter, req.purpose, req.context, req.typ)
 	if err != nil {
 		return err
 	}
 
 	if req.purpose == spectre.Authentication {
-		a.adviseRules(ctx, userKey, req, result)
+		a.adviseRules(ctx, siteKey, req, result)
 	}
 
 	if cmd.Bool("save") && m != nil {
@@ -440,11 +455,32 @@ func (a *App) set(ctx context.Context, cmd *cli.Command) error {
 		}
 	}
 
+	if cmd.IsSet("algorithm") {
+		if st.Algorithm, err = parseAlgorithm(cmd.String("algorithm")); err != nil {
+			return err
+		}
+
+		if st.Algorithm == spk1.PasswordAlgorithm {
+			cfg, err := m.Config(ctx)
+			if err != nil {
+				return err
+			}
+
+			if cfg.S2Entry == "" {
+				return ErrNoS2
+			}
+		}
+	}
+
 	if err := m.SaveSite(ctx, site, st); err != nil {
 		return err
 	}
 
 	fmt.Fprintf(a.Stdout, "%s: counter %d, type %s, login type %s%s\n", site, st.Counter, st.Type, st.LoginType, userNote(st))
+
+	if cmd.IsSet("algorithm") {
+		fmt.Fprintf(a.Stdout, "%s: algorithm %s\n", site, st.Algorithm)
+	}
 
 	return nil
 }
@@ -458,6 +494,10 @@ func userNote(st meta.Site) string {
 
 	if st.User != "" {
 		b.WriteString(", spectre user " + st.User)
+	}
+
+	if st.Algorithm == spk1.PasswordAlgorithm {
+		b.WriteString(", algorithm " + st.Algorithm)
 	}
 
 	return b.String()
@@ -522,15 +562,37 @@ func (a *App) config(ctx context.Context, cmd *cli.Command) error {
 		cfg.KeyID, changed = "", true
 	}
 
+	if cmd.IsSet("passkeys") {
+		switch v := cmd.String("passkeys"); v {
+		case meta.PasskeysDerived, meta.PasskeysStored:
+			cfg.Passkeys, changed = v, true
+		default:
+			return fmt.Errorf("--passkeys must be %s or %s", meta.PasskeysDerived, meta.PasskeysStored)
+		}
+	}
+
 	if changed {
 		if err := m.SaveConfig(ctx, cfg); err != nil {
 			return err
 		}
 	}
 
-	fmt.Fprintf(a.Stdout, "user: %s\nsecret-entry: %s\nkey-id: %s\n", orNone(cfg.User), orNone(cfg.SecretEntry), orNone(cfg.KeyID))
+	fmt.Fprintf(a.Stdout, "user: %s\nsecret-entry: %s\nkey-id: %s\ns2-entry: %s\ns2-id: %s\npasskeys: %s\n",
+		orNone(cfg.User), orNone(cfg.SecretEntry), orNone(cfg.KeyID), orNone(cfg.S2Entry), orNone(cfg.S2ID), passkeyMode(cfg))
 
 	return nil
+}
+
+func passkeyMode(cfg meta.Config) string {
+	if cfg.DerivePasskeys() {
+		return meta.PasskeysDerived
+	}
+
+	if cfg.S2Entry == "" {
+		return meta.PasskeysStored + " (no S2)"
+	}
+
+	return meta.PasskeysStored
 }
 
 func orNone(s string) string {
@@ -556,6 +618,7 @@ func Default(open func(ctx context.Context) (Store, error), prompt func(ctx cont
 		Copy:      clipboard.CopyTo,
 		Unclip:    clipboard.Clear,
 		AskSecret: pinentrySecret,
+		Confirm:   pinentryConfirm,
 		Forward:   forwardToJSONAPI,
 		Stdin:     os.Stdin,
 		Stdout:    os.Stdout,
