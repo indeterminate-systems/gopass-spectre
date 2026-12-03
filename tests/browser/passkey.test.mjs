@@ -26,6 +26,16 @@ const run = (cmd, args, input) => {
   return r.stdout.toString();
 };
 
+// Dummy secrets only: the spk1 test vector inputs.
+const vectors = JSON.parse(fs.readFileSync(path.resolve(here, "../../testdata/spk1-vectors.json"), "utf8"));
+const SECRET = vectors.secret;
+
+const checkSignature = (spkiB64, got) => {
+  const key = createPublicKey({ key: Buffer.from(spkiB64, "base64url"), format: "der", type: "spki" });
+  const signed = Buffer.concat([Buffer.from(got.authData), createHash("sha256").update(Buffer.from(got.clientDataJSON)).digest()]);
+  return verify(key.asymmetricKeyType === "ed25519" ? null : "sha256", signed, key, Buffer.from(got.signature));
+};
+
 try {
   run("gopass", ["--yes", "setup", "--crypto", "plain", "--storage", "fs"]);
 
@@ -37,7 +47,7 @@ try {
   // Native host wrapper and manifest, as "gopass-jsonapi configure" would write them.
   const wrapper = path.join(home, "gopass-host.sh");
   fs.writeFileSync(wrapper, `#!/bin/sh
-export HOME='${home}' GOPASS_HOMEDIR='${home}' GOPASS_NO_NOTIFY=true FAKE_PINENTRY_LOG='${pinlog}'
+export HOME='${home}' GOPASS_HOMEDIR='${home}' GOPASS_NO_NOTIFY=true FAKE_PINENTRY_LOG='${pinlog}' FAKE_PINENTRY_PIN='${SECRET}'
 export PATH='${process.env.PATH}'
 exec '${which("gopass-spectre")}' jsonapi listen
 `, { mode: 0o700 });
@@ -95,6 +105,42 @@ exec '${which("gopass-spectre")}' jsonapi listen
 
     const asked = fs.readFileSync(pinlog, "utf8").split("\n").filter((l) => l.startsWith("CONFIRM")).length;
     assert.equal(asked, 2, "the user must be asked once for create and once for get");
+
+    // Derived passkeys: set up the user, the key fingerprint and S2.
+    run("gopass-spectre", ["config", "--user", vectors.user]);
+    run("gopass-spectre", ["--secret-stdin", "-p", "fingerprint.example"], SECRET + "\n");
+    run("gopass-spectre", ["s2", "import"], vectors.s2["0"].hex + "\n");
+
+    for (const alg of [-7, -8]) {
+      await page.evaluate((a) => { window.alg = a; window.results.createDerived = undefined; }, alg);
+      await page.click("#create-derived");
+      await page.waitForFunction(() => window.results.createDerived, null, { timeout: 60000 });
+      const derived = await page.evaluate(() => window.results.createDerived);
+      assert.ok(derived.ok, `derived create failed: ${JSON.stringify(derived)}`);
+      assert.equal(derived.rawLen, 33, "an spk1 credential ID has 33 bytes");
+      assert.equal(derived.alg, alg);
+      assert.equal(derived.flags & 0x1d, 0x1d, "UP, UV (typed secret), BE and BS");
+
+      const records = run("gopass-spectre", ["passkey", "ls", "localhost"]);
+      const entry = records.split("\n").find((l) => l.includes(derived.id))?.split("\t")[0];
+      assert.ok(entry?.startsWith("spectre/passkeys/localhost/"), `no record:\n${records}`);
+      assert.doesNotMatch(run("gopass", ["show", "-f", entry]), /passkey:|PRIVATE/, "a record holds no key");
+
+      await page.evaluate((id) => { window.allowId = id; }, derived.id);
+      for (const recorded of [true, false]) {
+        if (!recorded) run("gopass-spectre", ["passkey", "rm", entry]); // the key is derived again
+        await page.click("#get-allow");
+        await page.waitForFunction(() => window.results.getAllow, null, { timeout: 60000 });
+        const got = await page.evaluate(() => window.results.getAllow);
+        assert.ok(got.ok, `derived get (record ${recorded}) failed: ${JSON.stringify(got)}`);
+        assert.equal(got.id, derived.id);
+        assert.equal(got.userHandle, recorded ? "derived-handle" : null);
+        assert.ok(checkSignature(derived.json.response.publicKey, got), "derived assertion does not verify");
+      }
+    }
+
+    const typed = fs.readFileSync(pinlog, "utf8").split("\n").filter((l) => l.startsWith("GETPIN")).length;
+    assert.equal(typed, 6, "the master secret is asked once per derived ceremony");
 
     console.log("browser passkey e2e: ok");
   } finally {

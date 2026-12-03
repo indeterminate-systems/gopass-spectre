@@ -34,6 +34,12 @@ type harness struct {
 	asks    int
 	secret  string
 	fwd     [][]byte
+	// confirms counts Confirm dialogs; refuse makes them answer no.
+	confirms int
+	refuse   bool
+	// jsonapi is what the stand-in for gopass-jsonapi answers (default: the
+	// marker FORWARDED).
+	jsonapi []byte
 }
 
 func newHarness(t *testing.T) *harness {
@@ -58,10 +64,21 @@ func newHarness(t *testing.T) *harness {
 
 			return h.secret, nil
 		},
+		Confirm: func(context.Context, string) (bool, error) {
+			h.confirms++
+
+			return !h.refuse, nil
+		},
 		Forward: func(_ context.Context, frame []byte, rest io.Reader, out io.Writer) error {
 			restBytes, _ := io.ReadAll(rest)
 			h.fwd = append(h.fwd, append(append([]byte(nil), frame...), restBytes...))
-			_, err := out.Write([]byte("FORWARDED"))
+
+			answer := h.jsonapi
+			if answer == nil {
+				answer = []byte("FORWARDED")
+			}
+
+			_, err := out.Write(answer)
 
 			return err
 		},

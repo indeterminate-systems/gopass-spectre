@@ -39,6 +39,21 @@ if grep -rqF -- "$secret" "$tmp/.local/share/gopass" 2>/dev/null; then
 	fail "the master secret was written to the store"
 fi
 
+# spectre-v3-s2: the Python reference's vector (dummy S2, BIP-85 test key).
+s2=ea3ceb0b02ee8e587779c63f4b7b3a21e950a213f1ec53cab608d13e8796e6dc
+echo "$s2" | gopass-spectre s2 import >/dev/null
+gopass-spectre config --user 'Robert Lee Mitchell' >/dev/null
+gopass-spectre set s2.example --algorithm s2 >/dev/null
+d=$(printf 'banana colored duckling\n' | gopass-spectre --secret-stdin -p -t maximum -c 1 example.com 2>/dev/null)
+e=$(printf 'banana colored duckling\n' | gopass-spectre --secret-stdin -p -t maximum -c 1 s2.example 2>/dev/null)
+[ "$d" = 'PgrFqj(uPvfwrSibi30.' ] || fail "v3 vector: $d"
+f=$(printf 'banana colored duckling\n' | gopass-spectre --secret-stdin -p --stateless -u 'Robert Lee Mitchell' -t maximum -c 1 s2.example)
+[ -n "$e" ] && [ "$e" != "$f" ] || fail "spectre-v3-s2 gave the v3 password"
+gopass-spectre set example.com --algorithm s2 >/dev/null
+g=$(printf 'banana colored duckling\n' | gopass-spectre --secret-stdin -p -t maximum -c 1 example.com 2>/dev/null)
+[ "$g" = 'E9_CgUK)ER8JpZKvjATY' ] || fail "spectre-v3-s2 vector: $g"
+gopass-spectre config --user dummy-user --reset-key-id >/dev/null
+
 # Browser host: needs gopass-jsonapi (and python3 for message framing).
 if command -v gopass-jsonapi >/dev/null && command -v python3 >/dev/null; then
 	nm() { python3 -c 'import json,struct,sys

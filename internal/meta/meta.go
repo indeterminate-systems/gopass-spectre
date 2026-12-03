@@ -13,6 +13,7 @@ import (
 	"github.com/gopasspw/gopass/pkg/gopass"
 	"github.com/gopasspw/gopass/pkg/gopass/secrets"
 	"github.com/indeterminate-systems/gopass-spectre/spectre"
+	"github.com/indeterminate-systems/gopass-spectre/spk1"
 )
 
 // Store is the part of the gopass API this package needs.
@@ -40,7 +41,23 @@ const (
 	keyLogin       = "login"
 	keySecretEntry = "secret-entry"
 	keyKeyID       = "key-id"
+	keyS2Entry     = "s2-entry"
+	keyS2ID        = "s2-id"
+	keyPasskeys    = "passkeys"
 )
+
+// Passkey modes of the configuration.
+const (
+	// PasskeysDerived creates new passkeys with spk1 (the default once S2 is set up).
+	PasskeysDerived = "derived"
+	// PasskeysStored leaves new passkeys to gopass, which stores their keys.
+	PasskeysStored = "stored"
+)
+
+// SupportedAlgorithm reports whether a site entry's algorithm is known.
+func SupportedAlgorithm(a string) bool {
+	return a == spectre.Algorithm || a == spk1.PasswordAlgorithm
+}
 
 // Site is the per-site metadata.
 type Site struct {
@@ -70,6 +87,18 @@ type Config struct {
 	SecretEntry string
 	// KeyID is the fingerprint of the user key, to catch typos.
 	KeyID string
+	// S2Entry is the gopass entry holding the second secret (hex).
+	S2Entry string
+	// S2ID is the fingerprint of S2, to catch a wrong one.
+	S2ID string
+	// Passkeys is PasskeysDerived or PasskeysStored. Empty means derived
+	// when S2 is set up, stored otherwise.
+	Passkeys string
+}
+
+// DerivePasskeys reports whether new passkeys are derived.
+func (c Config) DerivePasskeys() bool {
+	return c.S2Entry != "" && c.Passkeys != PasskeysStored
 }
 
 // Meta reads and writes entries below a prefix.
@@ -126,8 +155,13 @@ func (m *Meta) Site(ctx context.Context, site string) (Site, bool, error) {
 
 	s := DefaultSite()
 
-	if v, ok := sec.Get(keyAlgorithm); ok && v != spectre.Algorithm {
-		return Site{}, true, fmt.Errorf("%s: algorithm %q is not supported by this version (want %q)", name, v, spectre.Algorithm)
+	if v, ok := sec.Get(keyAlgorithm); ok {
+		if !SupportedAlgorithm(v) {
+			return Site{}, true, fmt.Errorf("%s: algorithm %q is not supported by this version (want %q or %q)",
+				name, v, spectre.Algorithm, spk1.PasswordAlgorithm)
+		}
+
+		s.Algorithm = v
 	}
 
 	if v, ok := sec.Get(keyCounter); ok {
@@ -169,8 +203,16 @@ func (m *Meta) SaveSite(ctx context.Context, site string, s Site) error {
 		return err
 	}
 
+	if s.Algorithm == "" {
+		s.Algorithm = spectre.Algorithm
+	}
+
+	if !SupportedAlgorithm(s.Algorithm) {
+		return fmt.Errorf("%s: unsupported algorithm %q", name, s.Algorithm)
+	}
+
 	sec := secrets.NewAKV()
-	_ = sec.Set(keyAlgorithm, spectre.Algorithm)
+	_ = sec.Set(keyAlgorithm, s.Algorithm)
 	_ = sec.Set(keyCounter, strconv.FormatUint(uint64(s.Counter), 10))
 	_ = sec.Set(keyType, s.Type.String())
 	_ = sec.Set(keyLoginType, s.LoginType.String())
@@ -259,6 +301,9 @@ func (m *Meta) Config(ctx context.Context) (Config, error) {
 	c.User, _ = sec.Get(keyUser)
 	c.SecretEntry, _ = sec.Get(keySecretEntry)
 	c.KeyID, _ = sec.Get(keyKeyID)
+	c.S2Entry, _ = sec.Get(keyS2Entry)
+	c.S2ID, _ = sec.Get(keyS2ID)
+	c.Passkeys, _ = sec.Get(keyPasskeys)
 
 	return c, nil
 }
@@ -267,7 +312,10 @@ func (m *Meta) Config(ctx context.Context) (Config, error) {
 func (m *Meta) SaveConfig(ctx context.Context, c Config) error {
 	sec := secrets.NewAKV()
 
-	for k, v := range map[string]string{keyUser: c.User, keySecretEntry: c.SecretEntry, keyKeyID: c.KeyID} {
+	for k, v := range map[string]string{
+		keyUser: c.User, keySecretEntry: c.SecretEntry, keyKeyID: c.KeyID,
+		keyS2Entry: c.S2Entry, keyS2ID: c.S2ID, keyPasskeys: c.Passkeys,
+	} {
 		if v != "" {
 			_ = sec.Set(k, v)
 		}
