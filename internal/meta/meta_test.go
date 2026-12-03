@@ -19,7 +19,7 @@ func TestSiteRoundTrip(t *testing.T) {
 		t.Fatalf("expected no entry, got found=%v err=%v", found, err)
 	}
 
-	in := meta.Site{Counter: 3, Type: spectre.Long, LoginType: spectre.Name, User: "someone-else"}
+	in := meta.Site{Counter: 3, Type: spectre.Long, LoginType: spectre.Name, User: "someone-else", Login: "me@example.com"}
 	if err := m.SaveSite(ctx, "example.com", in); err != nil {
 		t.Fatal(err)
 	}
@@ -138,5 +138,51 @@ func TestListSites(t *testing.T) {
 
 	if len(sites) != 2 || sites[0] != "a.example" || sites[1] != "b.example" {
 		t.Fatalf("got %v", sites)
+	}
+}
+
+func TestSiteUserIsNotReadAsLogin(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store := apimock.New()
+	m := meta.New(store, "spectre")
+
+	s := meta.DefaultSite()
+	s.User = "Spectre Name"
+
+	if err := m.SaveSite(ctx, "example.com", s); err != nil {
+		t.Fatal(err)
+	}
+
+	sec, err := store.Get(ctx, "spectre/sites/example.com", "latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// gopass-jsonapi takes any of these keys as the site's login name.
+	for _, k := range []string{"login", "username", "user", "email"} {
+		if v, ok := sec.Get(k); ok {
+			t.Fatalf("key %q = %q would be shown as the login name", k, v)
+		}
+	}
+}
+
+func TestSiteOfEntry(t *testing.T) {
+	t.Parallel()
+
+	m := meta.New(apimock.New(), "spectre")
+
+	for in, want := range map[string]string{
+		"spectre/sites/example.com":  "example.com",
+		"/spectre/sites/example.com": "example.com",
+		"spectre/sites/a/b":          "",
+		"spectre/config":             "",
+		"other/sites/example.com":    "",
+	} {
+		got, ok := m.SiteOfEntry(in)
+		if got != want || ok != (want != "") {
+			t.Errorf("SiteOfEntry(%q) = %q, %v", in, got, ok)
+		}
 	}
 }

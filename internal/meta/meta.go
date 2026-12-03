@@ -27,11 +27,17 @@ var ErrBadSite = errors.New("bad site name")
 
 // Keys used in the entries.
 const (
-	keyAlgorithm   = "algorithm"
-	keyCounter     = "counter"
-	keyType        = "type"
-	keyLoginType   = "login-type"
-	keyUser        = "user"
+	keyAlgorithm = "algorithm"
+	keyCounter   = "counter"
+	keyType      = "type"
+	keyLoginType = "login-type"
+	keyUser      = "user"
+	// keySiteUser is the Spectre user name override in a site entry. It is not
+	// called "user", because gopass-jsonapi shows "login", "username", "user"
+	// or "email" as the site's login name.
+	keySiteUser = "spectre-user"
+	// keyLogin is the site's login name, as gopass-jsonapi reads it.
+	keyLogin       = "login"
 	keySecretEntry = "secret-entry"
 	keyKeyID       = "key-id"
 )
@@ -42,9 +48,15 @@ type Site struct {
 	Counter   uint32
 	Type      spectre.Type
 	LoginType spectre.Type
-	// User overrides the configured user name for this site. Usually empty.
+	// User overrides the configured Spectre user name for this site. Usually empty.
 	User string
+	// Login is the login name for the site, sent to the browser on autofill.
+	// LoginDerived means it is derived (identification purpose) instead.
+	Login string
 }
+
+// LoginDerived as a site's Login means the login name is derived.
+const LoginDerived = "derived"
 
 // DefaultSite returns the defaults Kaster uses: counter 1, type maximum.
 func DefaultSite() Site {
@@ -139,8 +151,12 @@ func (m *Meta) Site(ctx context.Context, site string) (Site, bool, error) {
 		}
 	}
 
-	if v, ok := sec.Get(keyUser); ok {
+	if v, ok := sec.Get(keySiteUser); ok {
 		s.User = v
+	}
+
+	if v, ok := sec.Get(keyLogin); ok {
+		s.Login = v
 	}
 
 	return s, true, nil
@@ -160,7 +176,11 @@ func (m *Meta) SaveSite(ctx context.Context, site string, s Site) error {
 	_ = sec.Set(keyLoginType, s.LoginType.String())
 
 	if s.User != "" {
-		_ = sec.Set(keyUser, s.User)
+		_ = sec.Set(keySiteUser, s.User)
+	}
+
+	if s.Login != "" {
+		_ = sec.Set(keyLogin, s.Login)
 	}
 
 	if err := m.store.Set(ctx, name, sec); err != nil {
@@ -192,6 +212,17 @@ func (m *Meta) SetRaw(ctx context.Context, site, key, value string) error {
 	}
 
 	return m.store.Set(ctx, name, sec) //nolint:wrapcheck
+}
+
+// SiteOfEntry returns the site name for a gopass entry name below this
+// prefix's sites folder.
+func (m *Meta) SiteOfEntry(name string) (string, bool) {
+	s, ok := strings.CutPrefix(strings.Trim(name, "/"), m.prefix+"/sites/")
+	if !ok || s == "" || strings.Contains(s, "/") {
+		return "", false
+	}
+
+	return s, true
 }
 
 // Sites lists the sites that have metadata, sorted.
