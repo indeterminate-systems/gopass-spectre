@@ -19,11 +19,12 @@ buildGoModule (finalAttrs: {
       ../cmd
       ../internal
       ../spectre
+      ../spk1
       ../testdata
     ];
   };
 
-  vendorHash = "sha256-NI2/TBEJrjD/2XS68r7kRLHiW+FnSXQlw6v08CRkscE=";
+  vendorHash = "sha256-ad+w3K47feaEbFdKvZG8wxjFRh79JDoOVc32yLjBCCo=";
 
   subPackages = [ "cmd/gopass-spectre" ];
 
