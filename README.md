@@ -47,7 +47,7 @@ Then edit the two files it wrote:
   - Chrome/Chromium: `"chrome-extension://cahnmgainippjaplhkhhgaflkhmnimpf/"` in `allowed_origins`. The ID is fixed by the `key` in `extension/manifest.json`.
   - Firefox: `"passkeys@gopass-spectre"` in `allowed_extensions`.
 
-Load the extension: in Chrome open `chrome://extensions`, turn on Developer mode and choose **Load unpacked** → `extension/`. In Firefox use `about:debugging` → **Load Temporary Add-on** (it is unsigned, so it stays only until restart unless you use Developer Edition or Nightly with `xpinstall.signatures.required` off).
+Load the extension: in Chrome open `chrome://extensions`, turn on Developer mode and choose **Load unpacked** → `extension/`. For Firefox, run `extension/build-firefox.sh` first. It writes `extension/dist/firefox`, which has Firefox's own manifest. Then use `about:debugging` → **Load Temporary Add-on** and pick `manifest.json` in that folder (the add-on is unsigned, so it stays only until restart unless you use Developer Edition or Nightly with `xpinstall.signatures.required` off).
 
 To fill in a user name for a site: `gopass-spectre set github.com --username me@example.com`, or `--username derived` to use the derived login.
 
