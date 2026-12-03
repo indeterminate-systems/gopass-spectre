@@ -21,5 +21,11 @@ jobs:
       - name: e2e against a temporary gopass store
         run: |
           go install github.com/gopasspw/gopass@master
+          go install github.com/gopasspw/gopass-jsonapi@master
           go install ./cmd/gopass-spectre
           tests/e2e.sh
+      - name: passkeys in Chromium with the extension
+        run: |
+          npm install --global playwright@1.63.0
+          npx --yes playwright@1.63.0 install --with-deps chromium
+          NODE_PATH="$(npm root -g)" node tests/browser/passkey.test.mjs

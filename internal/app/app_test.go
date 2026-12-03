@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -30,7 +31,9 @@ type harness struct {
 	errOut  *bytes.Buffer
 	copied  []string
 	prompts int
+	asks    int
 	secret  string
+	fwd     [][]byte
 }
 
 func newHarness(t *testing.T) *harness {
@@ -50,6 +53,18 @@ func newHarness(t *testing.T) *harness {
 			return nil
 		},
 		Unclip: func(context.Context, string, string, bool) error { return nil },
+		AskSecret: func(context.Context, string) (string, error) {
+			h.asks++
+
+			return h.secret, nil
+		},
+		Forward: func(_ context.Context, frame []byte, rest io.Reader, out io.Writer) error {
+			restBytes, _ := io.ReadAll(rest)
+			h.fwd = append(h.fwd, append(append([]byte(nil), frame...), restBytes...))
+			_, err := out.Write([]byte("FORWARDED"))
+
+			return err
+		},
 		Stdin:  strings.NewReader(""),
 		Stdout: h.out,
 		Stderr: h.errOut,

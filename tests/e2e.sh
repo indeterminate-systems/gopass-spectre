@@ -39,4 +39,37 @@ if grep -rqF -- "$secret" "$tmp/.local/share/gopass" 2>/dev/null; then
 	fail "the master secret was written to the store"
 fi
 
+# Browser host: needs gopass-jsonapi (and python3 for message framing).
+if command -v gopass-jsonapi >/dev/null && command -v python3 >/dev/null; then
+	nm() { python3 -c 'import json,struct,sys
+if sys.argv[1] == "-d":
+    d = sys.stdin.buffer.read(); n = struct.unpack("<I", d[:4])[0]; print(d[4:4+n].decode())
+else:
+    b = sys.argv[1].encode(); sys.stdout.buffer.write(struct.pack("<I", len(b)) + b)' "$@"; }
+	host() { nm "$1" > req.bin; gopass-spectre jsonapi listen < req.bin | nm -d; }
+
+	printf '%s\n' "$secret" | gopass insert -m personal/spectre-master >/dev/null 2>&1
+	gopass-spectre config --secret-entry personal/spectre-master >/dev/null
+	gopass-spectre set example.org --username me@example.org >/dev/null
+	printf 'pw\nlogin: other\n' | gopass insert -m websites/other.example/me >/dev/null 2>&1
+
+	want=$(printf '%s\n' "$secret" | gopass-spectre --secret-stdin --stateless -u dummy-user -p example.org)
+
+	got=$(host '{"type":"queryHost","host":"example.org"}')
+	[ "$got" = '["spectre/sites/example.org"]' ] || fail "queryHost: $got"
+
+	got=$(host '{"type":"getLogin","entry":"spectre/sites/example.org"}')
+	[ "$got" = "{\"username\":\"me@example.org\",\"password\":\"$want\"}" ] || fail "derived getLogin: $got"
+
+	got=$(host '{"type":"getLogin","entry":"websites/other.example/me"}')
+	[ "$got" = '{"username":"other","password":"pw"}' ] || fail "forwarded getLogin: $got"
+
+	got=$(host '{"type":"passkeyQuery","origin":"https://example.org","options":{"challenge":"c2lnbiBpbg","rpId":"example.org"}}')
+	case $got in *'"fallback":true'*) ;; *) fail "forwarded passkeyQuery: $got" ;; esac
+
+	echo "e2e (browser host): ok"
+else
+	echo "e2e (browser host): skipped, gopass-jsonapi not found"
+fi
+
 echo "e2e: ok"

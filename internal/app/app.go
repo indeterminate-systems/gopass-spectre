@@ -34,6 +34,12 @@ type App struct {
 	Copy func(ctx context.Context, name string, content []byte, timeout int) error
 	// Unclip clears the clipboard if it still holds the content with checksum.
 	Unclip func(ctx context.Context, name, checksum string, force bool) error
+	// AskSecret asks for the master secret in a dialog (pinentry). It is used
+	// by the browser host, which has no terminal.
+	AskSecret func(ctx context.Context, desc string) (string, error)
+	// Forward hands a native message to gopass-jsonapi. frame is the message
+	// already read; rest is the remaining input; out is the browser.
+	Forward func(ctx context.Context, frame []byte, rest io.Reader, out io.Writer) error
 
 	Stdin  io.Reader
 	Stdout io.Writer
@@ -86,10 +92,22 @@ func (a *App) Command() *cli.Command {
 				Flags: []cli.Flag{
 					&cli.BoolFlag{Name: "bump", Usage: "increment the counter (rotates the password)"},
 					&cli.StringFlag{Name: "login-type", Usage: "result type for --login"},
+					&cli.StringFlag{Name: "username", Usage: "login name the browser fills in (\"derived\" to use the derived login, \"-\" to unset)"},
 				},
 				Action: a.set,
 			},
 			{Name: "list", Aliases: []string{"ls"}, Usage: "list sites with settings", Action: a.list},
+			{
+				Name:  "jsonapi",
+				Usage: "browser integration (native messaging host in front of gopass-jsonapi)",
+				Commands: []*cli.Command{
+					{
+						Name:   "listen",
+						Usage:  "serve one native message: derive logins for spectre sites, forward the rest to gopass-jsonapi",
+						Action: a.listen,
+					},
+				},
+			},
 			{
 				Name: "config", Usage: "show or change the configuration entry",
 				Flags: []cli.Flag{
@@ -415,21 +433,34 @@ func (a *App) set(ctx context.Context, cmd *cli.Command) error {
 		st.User = cmd.String("user")
 	}
 
+	if cmd.IsSet("username") {
+		st.Login = cmd.String("username")
+		if st.Login == "-" {
+			st.Login = ""
+		}
+	}
+
 	if err := m.SaveSite(ctx, site, st); err != nil {
 		return err
 	}
 
-	fmt.Fprintf(a.Stdout, "%s: counter %d, type %s, login type %s%s\n", site, st.Counter, st.Type, st.LoginType, userNote(st.User))
+	fmt.Fprintf(a.Stdout, "%s: counter %d, type %s, login type %s%s\n", site, st.Counter, st.Type, st.LoginType, userNote(st))
 
 	return nil
 }
 
-func userNote(u string) string {
-	if u == "" {
-		return ""
+func userNote(st meta.Site) string {
+	var b strings.Builder
+
+	if st.Login != "" {
+		b.WriteString(", username " + st.Login)
 	}
 
-	return ", user " + u
+	if st.User != "" {
+		b.WriteString(", spectre user " + st.User)
+	}
+
+	return b.String()
 }
 
 func (a *App) list(ctx context.Context, cmd *cli.Command) error {
@@ -452,7 +483,7 @@ func (a *App) list(ctx context.Context, cmd *cli.Command) error {
 			continue
 		}
 
-		fmt.Fprintf(a.Stdout, "%s\tcounter=%d\ttype=%s\tlogin-type=%s%s\n", s, st.Counter, st.Type, st.LoginType, userNote(st.User))
+		fmt.Fprintf(a.Stdout, "%s\tcounter=%d\ttype=%s\tlogin-type=%s%s\n", s, st.Counter, st.Type, st.LoginType, userNote(st))
 	}
 
 	return nil
@@ -524,6 +555,8 @@ func Default(open func(ctx context.Context) (Store, error), prompt func(ctx cont
 		Prompt:    prompt,
 		Copy:      clipboard.CopyTo,
 		Unclip:    clipboard.Clear,
+		AskSecret: pinentrySecret,
+		Forward:   forwardToJSONAPI,
 		Stdin:     os.Stdin,
 		Stdout:    os.Stdout,
 		Stderr:    os.Stderr,
