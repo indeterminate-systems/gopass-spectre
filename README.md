@@ -34,7 +34,7 @@ There are two parts, and both talk to the browser through gopass's own native me
 1. **Password autofill** with the normal [gopassbridge](https://github.com/gopasspw/gopassbridge) extension. `gopass-spectre jsonapi listen` sits in front of `gopass-jsonapi`. When the browser asks for a `spectre/sites/<site>` entry, it derives the password on the spot (asking for the master secret with pinentry, or reading your secret entry). Every other request, passkeys included, goes to `gopass-jsonapi` unchanged.
 2. **Passkeys** with the small extension in [`extension/`](extension). It takes over `navigator.credentials.create/get` on top-level HTTPS pages (and `http://localhost`) and hands them to gopass, which stores the passkey under `passkeys/<rp-id>/` and asks you to confirm each use with pinentry. If gopass has no passkey for a site, the browser's own WebAuthn runs as usual. No other browser extension supports gopass passkeys yet.
 
-Set it up once:
+Set it up once. **With Nix and Home Manager, `programs.gopass-spectre.browser.enable` does all of this except loading the extension** (see [Install with Nix](#install-with-nix)). By hand:
 
 ```console
 $ gopass-jsonapi configure --browser chrome      # or firefox; needs gopass-jsonapi from master
@@ -53,28 +53,68 @@ To fill in a user name for a site: `gopass-spectre set github.com --username me@
 
 ## Install with Nix
 
-With flakes (for example Den or vic/dungeon), add the input and use `packages.<system>.default` or `overlays.default`:
+The repo is private, so use a URL your Nix can authenticate to: `github:` with an `access-tokens` setting in `nix.conf`, or `git+ssh://git@github.com/indeterminate-systems/gopass-spectre`.
+
+### Den or vic/dungeon
+
+The flake publishes two Den aspects in the `gopass-spectre` namespace:
+
+- `gopass-spectre.cli`: gopass-spectre, plus gopass built from master.
+- `gopass-spectre.browser`: everything in `cli`, plus browser autofill and passkeys. That covers gopass-jsonapi from master, the native messaging host for Chromium, Chrome, Brave and Firefox, and the passkey extension linked at `~/.local/share/gopass-spectre/extension`.
 
 ```nix
-inputs.gopass-spectre.url = "github:indeterminate-systems/gopass-spectre";
+# flake input
+inputs.gopass-spectre.url = "git+ssh://git@github.com/indeterminate-systems/gopass-spectre";
 inputs.gopass-spectre.inputs.nixpkgs.follows = "nixpkgs";
-# in an aspect / home-manager module:
-home.packages = [ inputs.gopass-spectre.packages.${pkgs.system}.default ];
+
+# modules/gopass-spectre.nix
+{ inputs, gopass-spectre, ... }:
+{
+  imports = [ (inputs.den.namespace "gopass-spectre" [ inputs.gopass-spectre ]) ];
+  den.aspects.ash.includes = [ gopass-spectre.browser ];
+  # Optional settings go through the same homeManager class:
+  den.aspects.ash.homeManager = { pkgs, ... }: {
+    programs.gopass-spectre.browser.pinentryPackage = pkgs.pinentry-gnome3;
+  };
+}
 ```
 
-Without flakes (for example vic/yen or npins):
+Your user needs the `homeManager` class (`den.schema.user.classes`), as in Den's default template.
+
+### Home Manager without Den
 
 ```nix
-gopass-spectre = import (builtins.fetchTarball "https://github.com/indeterminate-systems/gopass-spectre/archive/main.tar.gz") { inherit pkgs; };
+imports = [ inputs.gopass-spectre.homeManagerModules.default ];   # flakes
+imports = [ "${gopass-spectre-src}/nix/hm-module.nix" ];           # no flakes (Yen, npins)
+programs.gopass-spectre = {
+  enable = true;
+  browser.enable = true;
+  # browser.browsers = [ "chromium" "firefox" ];   # default: chromium google-chrome brave firefox
+  # browser.pinentryPackage = pkgs.pinentry-gnome3;
+  # prefix = "spectre";
+};
 ```
 
-`nix-build` in this repo uses the nixpkgs pinned in `nix/sources.nix`.
+After switching, load the extension once. In Chrome, choose **Load unpacked** → `~/.local/share/gopass-spectre/extension/chromium`. In Firefox, load `~/.local/share/gopass-spectre/extension/firefox/manifest.json`. The path stays the same across updates, so the browser picks up a new version when it restarts.
+
+### Packages only
+
+Flake outputs:
+- `packages.<system>.{default,gopass,gopass-jsonapi,extension}`
+- `overlays.default` (`gopass-spectre`, `gopass-master`, `gopass-jsonapi-master`)
+- `homeManagerModules.default`
+- `denful`
+
+Without flakes, `import <src> { inherit pkgs; }` is the gopass-spectre package. It also has `.gopass`, `.gopass-jsonapi`, `.homeManagerModule` and `.denful`.
+
+gopass and gopass-jsonapi are pinned to master commits in `nix/gopass-master.json`. `nix/update-gopass.sh` moves the pins to the latest master. `nix-build` in this repo uses the nixpkgs pinned in `nix/sources.nix`.
 
 ## Development
 
 ```console
 $ nix develop        # or: nix-shell -p go gopass
 $ go test ./...
+$ nix-build tests/nix/home.nix --arg home-manager <home-manager src>   # Home Manager module
 $ go install ./cmd/gopass-spectre && tests/e2e.sh   # needs gopass and gopass-jsonapi on PATH; uses a temporary store
 $ node tests/browser/passkey.test.mjs                 # passkeys in real Chromium; needs playwright too
 ```

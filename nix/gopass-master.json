@@ -1,0 +1,16 @@
+{
+  "gopass": {
+    "rev": "bc2f64cd7e2d9e27e634715135bedd19fc3535a0",
+    "date": "2026-12-03",
+    "version": "1.17.6-dev",
+    "hash": "sha256-vVaOaxqXlrYDwjpYkUdAx8hK2fMFqPNcXq0bLZydfpQ=",
+    "vendorHash": "sha256-LhwB2jLaHUftALOE4tbud4RaF9B5Bvo9HM4cTxeqUe4="
+  },
+  "gopass-jsonapi": {
+    "rev": "b98f6296417e19a2db054e4f3df4b40484d09559",
+    "date": "2026-11-29",
+    "version": "1.17.6-dev",
+    "hash": "sha256-5sOIQzQcN73sby7VTiloA0s9Iung4Cj1vYcvT71n1m0=",
+    "vendorHash": "sha256-52KMHGvEGWqhmTaMkAQJhjPh+3zlVxglzIfAV3xB6IA="
+  }
+}
